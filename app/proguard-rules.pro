@@ -16,6 +16,8 @@
 -keep class com.gerwinkuijntjes.hours.data.BackupPayload { <fields>; }
 -keep class com.gerwinkuijntjes.hours.data.BackupClient { <fields>; }
 -keep class com.gerwinkuijntjes.hours.data.BackupVisit { <fields>; }
+-keep class com.gerwinkuijntjes.hours.data.BackupSkip { <fields>; }
+-keep class com.gerwinkuijntjes.hours.data.BackupVacation { <fields>; }
 
 # Generic type information is what lets Gson resolve List<BackupVisit>.
 -keepattributes Signature

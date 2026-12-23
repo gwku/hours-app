@@ -70,7 +70,6 @@
     <string name="add_client">Klant toevoegen</string>
     <string name="new_client_name">Naam van de klant</string>
     <string name="delete_client_title">%1$s verwijderen?</string>
-    <string name="delete_client_message">De %1$d al ingevulde keren blijven in het overzicht staan.</string>
     <string name="delete_client_message_empty">Voor deze klant is nog niets ingevuld.</string>
 
     <!-- Backup -->
@@ -160,6 +159,30 @@
     <string name="dav_server">de server gaf een foutmelding (%1$d)</string>
     <string name="dav_unexpected">er ging iets mis (%1$s)</string>
     <string name="backup_overdue">Er staan uren op deze telefoon die nog niet in een backup staan.</string>
+    <string name="did_not_work">Niet gewerkt</string>
+    <string name="undo">Ongedaan maken</string>
+    <string name="skipped_toast">%1$s: niet gewerkt</string>
+    <string name="deleted_client">Verwijderde klant</string>
+    <string name="archive">Archiveren</string>
+    <string name="unarchive">Terughalen</string>
+    <string name="archived_clients">Gearchiveerde klanten</string>
+    <string name="archive_client_title">%1$s archiveren?</string>
+    <string name="archive_client_message">Deze klant wordt niet meer voorgesteld. Alles wat al ingevuld is blijft in het overzicht staan, en je kunt de klant altijd terughalen.</string>
+    <string name="repeat_label">Hoe vaak</string>
+    <string name="next_visit_week">Eerstvolgende keer in de week van</string>
+    <string name="weeks_less">Een week minder</string>
+    <string name="weeks_more">Een week meer</string>
+    <string name="client_summary_interval">%1$s per uur · %2$s, om de %3$d weken</string>
+    <string name="vacation_section">Vakantie</string>
+    <string name="vacation_add">Vakantie plannen</string>
+    <string name="vacation_explanation">Op deze dagen wordt geen werk verwacht en krijg je geen herinnering.</string>
+    <string name="vacation_now">Je hebt nu vakantie</string>
+    <string name="vacation_pick">Eerste en laatste vrije dag</string>
+    <string name="vacation_day_note">Er wordt op deze dag geen werk verwacht. Toch gewerkt? Kies hieronder een klant.</string>
+    <plurals name="every_weeks">
+        <item quantity="one">Elke week</item>
+        <item quantity="other">Om de %d weken</item>
+    </plurals>
     <plurals name="visit_count">
         <item quantity="one">%d keer</item>
         <item quantity="other">%d keer</item>

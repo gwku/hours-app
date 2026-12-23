@@ -19,9 +19,15 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Archive
+import androidx.compose.material.icons.filled.ChevronLeft
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -39,6 +45,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -47,14 +54,19 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.gerwinkuijntjes.hours.HoursViewModel
 import com.gerwinkuijntjes.hours.R
+import com.gerwinkuijntjes.hours.data.Client
+import com.gerwinkuijntjes.hours.data.mondayOfWeek
 import com.gerwinkuijntjes.hours.ui.components.ClientDot
 import com.gerwinkuijntjes.hours.ui.components.SectionHeader
 import com.gerwinkuijntjes.hours.ui.components.onFocusLost
 import com.gerwinkuijntjes.hours.ui.currentLocale
 import com.gerwinkuijntjes.hours.ui.formatHours
 import com.gerwinkuijntjes.hours.ui.parseNumber
+import com.gerwinkuijntjes.hours.ui.weekRangeText
 import java.time.DayOfWeek
+import java.time.LocalDate
 import java.time.format.TextStyle
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -90,12 +102,26 @@ fun ClientDetailScreen(
                     }
                 },
                 actions = {
-                    IconButton(onClick = { confirmDelete = true }) {
-                        Icon(
-                            Icons.Default.DeleteOutline,
-                            contentDescription = stringResource(R.string.delete),
-                            tint = MaterialTheme.colorScheme.error
-                        )
+                    val hasVisits = (counts[current.id] ?: 0) > 0
+                    when {
+                        current.archived -> TextButton(
+                            onClick = { viewModel.unarchiveClient(current) }
+                        ) { Text(stringResource(R.string.unarchive)) }
+
+                        hasVisits -> IconButton(onClick = { confirmDelete = true }) {
+                            Icon(
+                                Icons.Default.Archive,
+                                contentDescription = stringResource(R.string.archive)
+                            )
+                        }
+
+                        else -> IconButton(onClick = { confirmDelete = true }) {
+                            Icon(
+                                Icons.Default.DeleteOutline,
+                                contentDescription = stringResource(R.string.delete),
+                                tint = MaterialTheme.colorScheme.error
+                            )
+                        }
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -177,6 +203,12 @@ fun ClientDetailScreen(
                 }
             }
 
+            WeekRhythm(
+                client = current,
+                locale = locale,
+                onChange = { interval, week -> viewModel.setWeekRhythm(current, interval, week) }
+            )
+
             Text(
                 text = stringResource(R.string.rate_change_note),
                 style = MaterialTheme.typography.bodyMedium,
@@ -190,20 +222,29 @@ fun ClientDetailScreen(
         val count = counts[current.id] ?: 0
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
-            title = { Text(stringResource(R.string.delete_client_title, current.name)) },
+            title = {
+                Text(
+                    stringResource(
+                        if (count > 0) R.string.archive_client_title
+                        else R.string.delete_client_title,
+                        current.name
+                    )
+                )
+            },
             text = {
                 Text(
-                    if (count > 0) stringResource(R.string.delete_client_message, count)
+                    if (count > 0) stringResource(R.string.archive_client_message)
                     else stringResource(R.string.delete_client_message_empty)
                 )
             },
             confirmButton = {
                 TextButton(onClick = {
                     confirmDelete = false
-                    viewModel.deleteClient(current)
+                    viewModel.removeClient(current)
                     onBack()
                 }) {
-                    Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error)
+                    if (count > 0) Text(stringResource(R.string.archive))
+                    else Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error)
                 }
             },
             dismissButton = {
@@ -212,6 +253,80 @@ fun ClientDetailScreen(
                 }
             }
         )
+    }
+}
+
+/**
+ * Every how many weeks, and which week is the next one. That week is named by its
+ * dates: a week number means nothing to somebody without a week calendar.
+ */
+@Composable
+private fun WeekRhythm(client: Client, locale: Locale, onChange: (Int, LocalDate) -> Unit) {
+    val interval = client.weekInterval
+    val thisWeek = LocalDate.now().mondayOfWeek()
+    val nextVisit = client.nextWeekFrom(thisWeek)
+
+    Spacer(Modifier.height(12.dp))
+    StepRow(
+        label = stringResource(R.string.repeat_label),
+        value = pluralStringResource(R.plurals.every_weeks, interval, interval),
+        lessDescription = stringResource(R.string.weeks_less),
+        moreDescription = stringResource(R.string.weeks_more),
+        lessIcon = Icons.Default.Remove,
+        moreIcon = Icons.Default.Add,
+        onLess = { onChange(interval - 1, nextVisit) }.takeIf { interval > 1 },
+        onMore = { onChange(interval + 1, nextVisit) }.takeIf { interval < MAX_WEEK_INTERVAL }
+    )
+
+    if (interval > 1) {
+        // Only the weeks up to one full round are a real choice; after that the
+        // same rhythm starts over.
+        val lastChoice = thisWeek.plusWeeks(interval - 1L)
+        StepRow(
+            label = stringResource(R.string.next_visit_week),
+            value = weekRangeText(nextVisit, locale, short = true),
+            lessDescription = stringResource(R.string.previous_week),
+            moreDescription = stringResource(R.string.next_week),
+            lessIcon = Icons.Default.ChevronLeft,
+            moreIcon = Icons.Default.ChevronRight,
+            onLess = { onChange(interval, nextVisit.minusWeeks(1)) }.takeIf { nextVisit > thisWeek },
+            onMore = { onChange(interval, nextVisit.plusWeeks(1)) }.takeIf { nextVisit < lastChoice }
+        )
+    }
+}
+
+private const val MAX_WEEK_INTERVAL = 52
+
+/** A label with a value between two buttons. A null action disables its button. */
+@Composable
+private fun StepRow(
+    label: String,
+    value: String,
+    lessDescription: String,
+    moreDescription: String,
+    lessIcon: ImageVector,
+    moreIcon: ImageVector,
+    onLess: (() -> Unit)?,
+    onMore: (() -> Unit)?
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(text = value, style = MaterialTheme.typography.titleMedium)
+        }
+        FilledTonalIconButton(onClick = { onLess?.invoke() }, enabled = onLess != null) {
+            Icon(lessIcon, contentDescription = lessDescription)
+        }
+        FilledTonalIconButton(onClick = { onMore?.invoke() }, enabled = onMore != null) {
+            Icon(moreIcon, contentDescription = moreDescription)
+        }
     }
 }
 

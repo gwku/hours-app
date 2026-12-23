@@ -28,8 +28,13 @@ class ReminderReceiver : BroadcastReceiver() {
                 if (ReminderSettings(context).enabled) {
                     val repository = HoursRepository(context)
                     val today = LocalDate.now()
-                    ReminderDue.on(today, repository.clientsNow(), repository.visitsOnNow(today))
-                        ?.let { Reminders.notify(context, it) }
+                    ReminderDue.on(
+                        today,
+                        repository.clientsNow(),
+                        repository.visitsOnNow(today),
+                        repository.skipsOnNow(today),
+                        repository.vacationsNow()
+                    )?.let { Reminders.notify(context, it) }
                 }
             } finally {
                 Reminders.schedule(context)

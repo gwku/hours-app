@@ -16,6 +16,8 @@ import androidx.core.content.ContextCompat
 import com.gerwinkuijntjes.hours.MainActivity
 import com.gerwinkuijntjes.hours.R
 import com.gerwinkuijntjes.hours.data.Client
+import com.gerwinkuijntjes.hours.data.Skip
+import com.gerwinkuijntjes.hours.data.Vacation
 import com.gerwinkuijntjes.hours.data.Visit
 import java.time.DayOfWeek
 import java.time.LocalDate
@@ -31,20 +33,29 @@ import java.time.ZonedDateTime
  * so somebody with irregular work is still reminded on a weekday with nothing on it.
  */
 sealed interface ReminderDue {
-    /** Regular clients for the day that have no visit yet. */
+    /** Clients expected that day with no visit yet, and not marked as not worked. */
     data class Clients(val names: List<String>) : ReminderDue
 
     /** No regular days anywhere, and nothing at all recorded on this weekday. */
     data object NothingRecorded : ReminderDue
 
     companion object {
-        fun on(date: LocalDate, clients: List<Client>, visitsThatDay: List<Visit>): ReminderDue? {
+        fun on(
+            date: LocalDate,
+            allClients: List<Client>,
+            visitsThatDay: List<Visit>,
+            skipsThatDay: List<Skip> = emptyList(),
+            vacations: List<Vacation> = emptyList()
+        ): ReminderDue? {
+            if (vacations.any { date in it }) return null
+            val clients = allClients.filterNot { it.archived }
             // A fresh install has nothing to forget.
             if (clients.isEmpty()) return null
 
-            val recorded = visitsThatDay.map { it.clientId }.toSet()
+            val settled = visitsThatDay.map { it.clientId }.toSet() +
+                skipsThatDay.map { it.clientId }
             if (clients.any { it.days.isNotEmpty() }) {
-                val open = clients.filter { date.dayOfWeek in it.days && it.id !in recorded }
+                val open = clients.filter { it.isExpectedOn(date) && it.id !in settled }
                 return if (open.isEmpty()) null else Clients(open.map { it.name })
             }
 

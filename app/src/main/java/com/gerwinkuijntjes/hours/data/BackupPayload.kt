@@ -5,10 +5,15 @@ package com.gerwinkuijntjes.hours.data
  *
  * Weekdays are ISO numbers (1 = Monday ... 7 = Sunday), dates are ISO yyyy-MM-dd.
  * Everything a restore needs is in here; there is no hidden state elsewhere.
+ *
+ * Fields added after the first version come out of an older backup as null, false
+ * or 0, because Gson does not apply the defaults below.
  */
 data class BackupPayload(
     val clients: List<BackupClient>,
     val visits: List<BackupVisit>,
+    val skips: List<BackupSkip>? = null,
+    val vacations: List<BackupVacation>? = null,
     val savedAt: String? = null,
     val appVersion: String? = null
 )
@@ -20,7 +25,15 @@ data class BackupClient(
     val defaultHours: Double,
     val days: List<Int>,
     val extra: Double,
-    val color: String
+    val color: String,
+    val archived: Boolean = false,
+    val weekInterval: Int = 1,
+    val weekAnchor: String? = null
+)
+
+data class BackupSkip(
+    val date: String,
+    val clientId: String
 )
 
 data class BackupVisit(
@@ -33,6 +46,12 @@ data class BackupVisit(
     val rate: Double
 )
 
+data class BackupVacation(
+    val id: String,
+    val start: String,
+    val end: String
+)
+
 fun BackupClient.toEntity(sortOrder: Int): Client = Client(
     id = id,
     name = name,
@@ -41,18 +60,35 @@ fun BackupClient.toEntity(sortOrder: Int): Client = Client(
     fixedDays = days.filter { it in 1..7 }.sorted().joinToString(","),
     extra = extra,
     color = parseColor(color),
-    sortOrder = sortOrder
+    sortOrder = sortOrder,
+    archived = archived,
+    weekInterval = weekInterval.coerceAtLeast(1),
+    weekAnchor = weekAnchor?.also { it.toLocalDate() }
 )
 
 fun BackupVisit.toEntity(): Visit = Visit(
     id = id,
-    date = date,
+    // Parsed only to reject a malformed date here, where the restore can still be
+    // refused. Once stored it would crash every screen that reads it.
+    date = date.also { it.toLocalDate() },
     clientId = clientId,
     hours = hours,
     amount = amount,
     extra = extra,
     rate = rate
 )
+
+fun BackupSkip.toEntity(): Skip = Skip(date = date.also { it.toLocalDate() }, clientId = clientId)
+
+fun Skip.toBackup(): BackupSkip = BackupSkip(date = date, clientId = clientId)
+
+fun BackupVacation.toEntity(): Vacation = Vacation(
+    id = id,
+    start = start.also { it.toLocalDate() },
+    end = end.also { it.toLocalDate() }
+)
+
+fun Vacation.toBackup(): BackupVacation = BackupVacation(id = id, start = start, end = end)
 
 fun Client.toBackup(): BackupClient = BackupClient(
     id = id,
@@ -61,7 +97,10 @@ fun Client.toBackup(): BackupClient = BackupClient(
     defaultHours = defaultHours,
     days = days.map { it.value }.sorted(),
     extra = extra,
-    color = formatColor(color)
+    color = formatColor(color),
+    archived = archived,
+    weekInterval = weekInterval,
+    weekAnchor = weekAnchor
 )
 
 fun Visit.toBackup(): BackupVisit = BackupVisit(

@@ -84,15 +84,23 @@ fun LocalDate.monthAndYear(locale: Locale): String =
     "${month.getDisplayName(TextStyle.FULL, locale)} $year"
 
 /** "20 – 26 July", dropping the repeated month when the week does not straddle one. */
-fun weekRangeText(monday: LocalDate, locale: Locale): String {
+fun weekRangeText(monday: LocalDate, locale: Locale, short: Boolean = false): String {
     val sunday = monday.plusDays(6)
     val start = if (monday.month == sunday.month) {
         "${monday.dayOfMonth}"
     } else {
         "${monday.dayOfMonth} ${monday.month.getDisplayName(TextStyle.SHORT, locale)}"
     }
-    val end = "${sunday.dayOfMonth} ${sunday.month.getDisplayName(TextStyle.FULL, locale)}"
+    val endStyle = if (short) TextStyle.SHORT else TextStyle.FULL
+    val end = "${sunday.dayOfMonth} ${sunday.month.getDisplayName(endStyle, locale)}"
     return "$start – $end"
+}
+
+/** "24 Dec – 3 Jan", or just "24 Dec" when it is a single day. */
+fun dateRangeText(start: LocalDate, end: LocalDate, locale: Locale): String {
+    val format = DateTimeFormatter.ofPattern("d MMM", locale)
+    return if (start == end) start.format(format)
+    else "${start.format(format)} – ${end.format(format)}"
 }
 
 fun shortDate(epochMillis: Long, locale: Locale): String =

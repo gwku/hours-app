@@ -16,7 +16,8 @@ permissions:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    # The repository variable CI_RUNNER selects the local runner; hosted when unset.
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
 
     steps:
       - name: Checkout code
@@ -28,6 +29,38 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
           cache: gradle
+
+      # Hosted runners come with the Android SDK. The local one is ARM64 Linux without
+      # it, and Google only ships aapt2 for x86-64, so that needs its libraries too.
+      - name: Set up Android SDK (local runner)
+        if: runner.arch == 'ARM64'
+        run: |
+          if [ ! -f /etc/apt/sources.list.d/amd64.sources ]; then
+            . /etc/os-release
+            sudo dpkg --add-architecture amd64
+            sudo sed -i '/^Types:/a Architectures: arm64' /etc/apt/sources.list.d/ubuntu.sources
+            sudo tee /etc/apt/sources.list.d/amd64.sources > /dev/null <<EOF
+          Types: deb
+          URIs: http://archive.ubuntu.com/ubuntu
+          Suites: $VERSION_CODENAME $VERSION_CODENAME-updates $VERSION_CODENAME-security
+          Components: main
+          Architectures: amd64
+          Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+          EOF
+          fi
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libc6:amd64 libstdc++6:amd64 zlib1g:amd64 unzip
+
+          sdk="$HOME/android-sdk"
+          if [ ! -d "$sdk/cmdline-tools/latest" ]; then
+            curl -fsSLo /tmp/tools.zip https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+            mkdir -p "$sdk/cmdline-tools"
+            unzip -q /tmp/tools.zip -d "$sdk/cmdline-tools"
+            mv "$sdk/cmdline-tools/cmdline-tools" "$sdk/cmdline-tools/latest"
+          fi
+          # Gradle downloads the platform and build tools itself once licences are accepted.
+          (yes || true) | "$sdk/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
+          echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
 
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
@@ -75,3 +108,8 @@ jobs:
           generate_release_notes: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # The local runner keeps its workspace between jobs; the signing key must not stay.
+      - name: Remove keystore
+        if: always()
+        run: rm -f app/release-keystore.jks

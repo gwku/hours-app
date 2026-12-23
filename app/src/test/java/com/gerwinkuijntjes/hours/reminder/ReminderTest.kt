@@ -1,6 +1,8 @@
 package com.gerwinkuijntjes.hours.reminder
 
 import com.gerwinkuijntjes.hours.data.Client
+import com.gerwinkuijntjes.hours.data.Skip
+import com.gerwinkuijntjes.hours.data.Vacation
 import com.gerwinkuijntjes.hours.data.Visit
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -63,5 +65,48 @@ class ReminderTest {
 
         assertEquals(ZonedDateTime.of(monday, six, zone), Reminders.nextTrigger(six, afternoon))
         assertEquals(ZonedDateTime.of(tuesday, six, zone), Reminders.nextTrigger(six, evening))
+    }
+
+    @Test
+    fun `quiet about a client marked as not worked`() {
+        val clients = listOf(client("jansen", "1"), client("bakker", "1"))
+        val skips = listOf(Skip(monday.toString(), "jansen"))
+        assertEquals(
+            ReminderDue.Clients(listOf("Bakker")),
+            ReminderDue.on(monday, clients, emptyList(), skips)
+        )
+    }
+
+    @Test
+    fun `quiet in the weeks a client is not due`() {
+        val clients = listOf(client("jansen", "1").copy(weekInterval = 3, weekAnchor = monday.toString()))
+        assertEquals(
+            ReminderDue.Clients(listOf("Jansen")),
+            ReminderDue.on(monday, clients, emptyList())
+        )
+        assertNull(ReminderDue.on(monday.plusWeeks(1), clients, emptyList()))
+        assertNull(ReminderDue.on(monday.plusWeeks(2), clients, emptyList()))
+        assertEquals(
+            ReminderDue.Clients(listOf("Jansen")),
+            ReminderDue.on(monday.plusWeeks(3), clients, emptyList())
+        )
+    }
+
+    @Test
+    fun `quiet during a vacation, first and last day included`() {
+        val clients = listOf(client("jansen", "1,2,3,4,5,6,7"))
+        val vacations = listOf(Vacation("v", monday.toString(), saturday.toString()))
+        fun due(date: LocalDate) =
+            ReminderDue.on(date, clients, emptyList(), vacations = vacations)
+        assertNull(due(monday))
+        assertNull(due(saturday))
+        assertEquals(ReminderDue.Clients(listOf("Jansen")), due(monday.minusDays(1)))
+        assertEquals(ReminderDue.Clients(listOf("Jansen")), due(saturday.plusDays(1)))
+    }
+
+    @Test
+    fun `quiet about archived clients`() {
+        val clients = listOf(client("jansen", "1").copy(archived = true))
+        assertNull(ReminderDue.on(monday, clients, emptyList()))
     }
 }

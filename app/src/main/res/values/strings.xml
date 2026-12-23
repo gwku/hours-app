@@ -70,7 +70,6 @@
     <string name="add_client">Add client</string>
     <string name="new_client_name">Name of the client</string>
     <string name="delete_client_title">Delete %1$s?</string>
-    <string name="delete_client_message">The %1$d visits already recorded stay in the overview.</string>
     <string name="delete_client_message_empty">Nothing has been recorded for this client yet.</string>
 
     <!-- Backup -->
@@ -160,6 +159,30 @@
     <string name="dav_server">the server replied with an error (%1$d)</string>
     <string name="dav_unexpected">something went wrong (%1$s)</string>
     <string name="backup_overdue">There are hours here that have not been backed up yet.</string>
+    <string name="did_not_work">Didn\'t work</string>
+    <string name="undo">Undo</string>
+    <string name="skipped_toast">%1$s: marked as not worked</string>
+    <string name="deleted_client">Deleted client</string>
+    <string name="archive">Archive</string>
+    <string name="unarchive">Bring back</string>
+    <string name="archived_clients">Archived clients</string>
+    <string name="archive_client_title">Archive %1$s?</string>
+    <string name="archive_client_message">You will no longer be asked about this client. Everything already recorded stays in the overview, and you can bring the client back at any time.</string>
+    <string name="repeat_label">How often</string>
+    <string name="next_visit_week">Next visit in the week of</string>
+    <string name="weeks_less">One week less</string>
+    <string name="weeks_more">One week more</string>
+    <string name="client_summary_interval">%1$s per hour · %2$s, every %3$d weeks</string>
+    <string name="vacation_section">Vacation</string>
+    <string name="vacation_add">Plan a vacation</string>
+    <string name="vacation_explanation">No clients are expected and no reminders are sent on these days.</string>
+    <string name="vacation_now">You are on vacation now</string>
+    <string name="vacation_pick">First and last day off</string>
+    <string name="vacation_day_note">Nobody is expected on this day. Did you work anyway? Pick a client below.</string>
+    <plurals name="every_weeks">
+        <item quantity="one">Every week</item>
+        <item quantity="other">Every %d weeks</item>
+    </plurals>
     <plurals name="visit_count">
         <item quantity="one">%d visit</item>
         <item quantity="other">%d visits</item>

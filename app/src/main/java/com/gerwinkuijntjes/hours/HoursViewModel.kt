@@ -13,10 +13,13 @@ import com.gerwinkuijntjes.hours.backup.BackupUploader
 import com.gerwinkuijntjes.hours.backup.BackupWorker
 import com.gerwinkuijntjes.hours.data.Client
 import com.gerwinkuijntjes.hours.data.HoursRepository
+import com.gerwinkuijntjes.hours.data.Skip
+import com.gerwinkuijntjes.hours.data.Vacation
 import com.gerwinkuijntjes.hours.data.Visit
 import com.gerwinkuijntjes.hours.reminder.ReminderSettings
 import com.gerwinkuijntjes.hours.reminder.Reminders
 import com.gerwinkuijntjes.hours.data.iso
+import com.gerwinkuijntjes.hours.data.mondayOfWeek
 import com.gerwinkuijntjes.hours.data.toLocalDate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
@@ -27,21 +30,20 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalTime
-import java.time.temporal.WeekFields
 
-/** One entry on the day screen: either already recorded, or waiting to be. */
+/** One entry on the day screen: recorded, marked as not worked, or still open. */
 data class DayRow(
     val client: Client,
-    val visit: Visit?
-) {
-    val isRecorded: Boolean get() = visit != null
-}
+    val visit: Visit?,
+    val skipped: Boolean = false
+)
 
 data class DaySummary(
     val visitCount: Int,
@@ -70,6 +72,7 @@ data class ClientTotal(
 /** One-shot messages for the snackbar, so the UI stays free of business rules. */
 sealed interface UiMessage {
     data class Saved(val clientName: String, val amount: Double) : UiMessage
+    data class Skipped(val clientName: String) : UiMessage
     data object Updated : UiMessage
     data object Deleted : UiMessage
     data object Erased : UiMessage
@@ -114,6 +117,13 @@ class HoursViewModel(application: Application) : AndroidViewModel(application) {
     private val allVisits: StateFlow<List<Visit>> = repository.allVisits
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    private val allSkips: StateFlow<List<Skip>> = repository.allSkips
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    /** Every vacation, past ones included. */
+    val vacations: StateFlow<List<Vacation>> = repository.vacations
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     init {
         BackupWorker.schedulePeriodic(application)
         Reminders.schedule(application)
@@ -122,26 +132,38 @@ class HoursViewModel(application: Application) : AndroidViewModel(application) {
     // ---- day screen ----
 
     /**
-     * The clients to show for the selected day: everyone with that weekday as a
-     * regular day, plus anyone already recorded (so an off-schedule visit does not
+     * The clients to show for the selected day: everyone expected, plus anyone
+     * already recorded or marked as not worked (so an off-schedule visit does not
      * vanish from the day it belongs to).
+     *
+     * A client with two visits on one day gets two rows. That cannot be entered
+     * here, but it can be in older data, and a visit that counts must be visible.
      */
     val dayRows: StateFlow<List<DayRow>> = combine(
         clients,
         allVisits,
+        allSkips,
+        vacations,
         _selectedDate
-    ) { clients, visits, date ->
-        val onDay = visits.filter { it.date == date.iso() }
-        val recordedIds = onDay.map { it.clientId }.toSet()
-        clients
-            .filter { date.dayOfWeek in it.days || it.id in recordedIds }
-            .map { client -> DayRow(client, onDay.firstOrNull { it.clientId == client.id }) }
+    ) { clients, visits, skips, vacations, date ->
+        val onVacation = vacations.any { date in it }
+        val visitsByClient = visits.filter { it.date == date.iso() }.groupBy { it.clientId }
+        val skippedIds = skips.filter { it.date == date.iso() }.map { it.clientId }.toSet()
+        clients.flatMap { client ->
+            val own = visitsByClient[client.id].orEmpty()
+            when {
+                own.isNotEmpty() -> own.map { DayRow(client, it) }
+                client.id in skippedIds -> listOf(DayRow(client, null, skipped = true))
+                !onVacation && client.isExpectedOn(date) -> listOf(DayRow(client, null))
+                else -> emptyList()
+            }
+        }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     /** Everyone not already on the day screen, offered as one-tap additions. */
     val otherClients: StateFlow<List<Client>> = combine(clients, dayRows) { clients, rows ->
         val shown = rows.map { it.client.id }.toSet()
-        clients.filterNot { it.id in shown }
+        clients.filterNot { it.archived || it.id in shown }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val daySummary: StateFlow<DaySummary> = combine(allVisits, _selectedDate) { visits, date ->
@@ -156,14 +178,43 @@ class HoursViewModel(application: Application) : AndroidViewModel(application) {
         .combine(MutableStateFlow(Unit)) { visits, _ -> visits.map { it.date }.toSet() }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
 
+    /** Days somebody was marked as not worked, so the strip can show them as dealt with. */
+    val datesWithSkips: StateFlow<Set<String>> = repository.allSkips
+        .map { skips -> skips.map { it.date }.toSet() }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
+
+    /** The vacation the selected day falls in, if any. */
+    val vacationOnDay: StateFlow<Vacation?> = combine(vacations, _selectedDate) { all, date ->
+        all.firstOrNull { date in it }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
     val weekSummary: StateFlow<DaySummary> = combine(allVisits, _selectedDate) { visits, date ->
         val monday = date.mondayOfWeek()
         val sunday = monday.plusDays(6)
         visits.filter { it.date.toLocalDate() in monday..sunday }.summarise()
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), DaySummary(0, 0.0, 0.0, 0.0))
 
+    /** Observable, because "today" changes under an app that stays open overnight. */
+    private val _today = MutableStateFlow(LocalDate.now())
+    val today: StateFlow<LocalDate> = _today.asStateFlow()
+
     fun selectDate(date: LocalDate) {
+        // A date picked just now is deliberate, also when it is the first thing done
+        // on a new day; moveToTodayIfNewDay should then leave it alone.
+        _today.value = LocalDate.now()
         _selectedDate.value = date
+    }
+
+    /**
+     * Call when the day screen comes back into view. The app can sit in memory
+     * overnight, and would then still have yesterday selected: one tap would record
+     * today's work on the wrong day.
+     */
+    fun moveToTodayIfNewDay(today: LocalDate = LocalDate.now()) {
+        if (today != _today.value) {
+            _today.value = today
+            _selectedDate.value = today
+        }
     }
 
     fun shiftWeek(weeks: Long) {
@@ -171,7 +222,7 @@ class HoursViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun goToToday() {
-        _selectedDate.value = LocalDate.now()
+        selectDate(LocalDate.now())
     }
 
     fun recordVisit(client: Client, hours: Double) {
@@ -179,9 +230,28 @@ class HoursViewModel(application: Application) : AndroidViewModel(application) {
             _messages.value = UiMessage.EnterHoursFirst
             return
         }
+        val date = _selectedDate.value
         viewModelScope.launch {
-            repository.addVisit(client, _selectedDate.value, hours)
+            // False means a second tap on a visit that was already saved.
+            if (!repository.addVisit(client, date, hours)) return@launch
             _messages.value = UiMessage.Saved(client.name, client.amountFor(hours))
+            afterChange()
+        }
+    }
+
+    fun skipVisit(client: Client) {
+        val date = _selectedDate.value
+        viewModelScope.launch {
+            if (!repository.addSkip(client, date)) return@launch
+            _messages.value = UiMessage.Skipped(client.name)
+            afterChange()
+        }
+    }
+
+    fun undoSkip(client: Client) {
+        val date = _selectedDate.value
+        viewModelScope.launch {
+            repository.removeSkip(client, date)
             afterChange()
         }
     }
@@ -315,9 +385,36 @@ class HoursViewModel(application: Application) : AndroidViewModel(application) {
         _openClientId.value = null
     }
 
-    fun deleteClient(client: Client) {
+    /** Deletes a client nothing was recorded for; archives any other. */
+    fun removeClient(client: Client) {
         viewModelScope.launch {
-            repository.deleteClient(client)
+            repository.removeClient(client)
+            afterChange()
+        }
+    }
+
+    fun unarchiveClient(client: Client) = updateClient(client.copy(archived = false))
+
+    /** [comesIn] is any date in a week the client does come. */
+    fun setWeekRhythm(client: Client, interval: Int, comesIn: LocalDate) = updateClient(
+        client.copy(
+            weekInterval = interval,
+            weekAnchor = if (interval > 1) comesIn.mondayOfWeek().iso() else null
+        )
+    )
+
+    // ---- vacation ----
+
+    fun saveVacation(existing: Vacation?, start: LocalDate, end: LocalDate) {
+        viewModelScope.launch {
+            repository.saveVacation(existing, start, end)
+            afterChange()
+        }
+    }
+
+    fun deleteVacation(vacation: Vacation) {
+        viewModelScope.launch {
+            repository.deleteVacation(vacation)
             afterChange()
         }
     }
@@ -546,6 +643,3 @@ private fun List<Visit>.summarise() = DaySummary(
     amount = sumOf { it.amount },
     extra = sumOf { it.extra }
 )
-
-private fun LocalDate.mondayOfWeek(): LocalDate =
-    with(WeekFields.ISO.dayOfWeek(), 1L)

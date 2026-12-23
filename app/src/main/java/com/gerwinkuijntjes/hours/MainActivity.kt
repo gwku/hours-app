@@ -215,6 +215,7 @@ private fun textFor(message: UiMessage, locale: java.util.Locale): String = when
         message.clientName,
         formatMoney(message.amount, locale)
     )
+    is UiMessage.Skipped -> stringResource(R.string.skipped_toast, message.clientName)
     is UiMessage.Updated -> stringResource(R.string.updated_toast)
     is UiMessage.Deleted -> stringResource(R.string.deleted_toast)
     is UiMessage.Erased -> stringResource(R.string.erased)

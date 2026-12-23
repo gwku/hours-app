@@ -21,6 +21,12 @@ and asks her to confirm it.
 - **The day already filled in.** Every client with that weekday as a regular day
   is waiting on the screen with their usual hours and the amount worked out. One
   tap records it.
+- **"Didn't work" is an answer too.** A cancelled day is marked as such with one
+  tap, so it no longer looks like a forgotten one and the reminder leaves it be.
+- **Every week, or every so many weeks.** A client who comes round every two, three
+  or more weeks is only expected in the weeks it is actually their turn.
+- **Vacation.** Plan the days off, and nobody is expected and no reminder is sent
+  until they are over. A visit can still be recorded on a day off.
 - **Adjust in quarters, or type anything.** The − and + buttons snap to the next
   whole quarter; the field itself takes any number, so 3.4 hours is no harder to
   enter than 3.75.
@@ -29,6 +35,8 @@ and asks her to confirm it.
 - **Frozen rates.** Each visit stores the rate and allowance that applied when it
   was recorded. Raising a client's rate changes what you record from now on and
   never rewrites the past.
+- **Archived, not deleted.** A client who leaves is no longer suggested, but every
+  visit keeps its name and can still be corrected. They can be brought back later.
 - **Overview** per month or per year, totalled per client, with every individual
   visit listed. Tapping one jumps to its day, where it can be corrected.
 - **Off-device backup.** A full snapshot is uploaded daily, and again shortly
@@ -38,7 +46,8 @@ and asks her to confirm it.
 - **Backup to a file** as well, and restore from one.
 - **Workday reminder.** At a set time (18:00 unless changed) a notification
   names the regular clients for that day that have not been recorded yet. Days
-  that are already filled in, and days nobody is expected, stay quiet. On by
+  that are already filled in or marked as not worked, and days nobody is expected,
+  stay quiet. On by
   default; switched off or moved in Settings.
 - **English and Dutch**, following the system language.
 
@@ -60,6 +69,9 @@ set up, so it cannot recover a mistake made today. The app ships its own:
 folder. There is no incremental sync; a decade of entries is still well under a
 megabyte, so every upload is a complete, self-contained snapshot. That keeps the
 restore path obvious and needs nothing on the server beyond a folder.
+
+A restore replaces everything in one transaction, so if it fails halfway the
+data that was there is still there. Backups made by older versions keep working.
 
 Two triggers: a daily periodic run so an untouched phone still checks in, and a
 debounced run fifteen minutes after an edit, so a burst of changes results in one

@@ -20,6 +20,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.NavigateNext
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.BeachAccess
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.NotificationsActive
@@ -62,9 +64,14 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.gerwinkuijntjes.hours.HoursViewModel
 import com.gerwinkuijntjes.hours.R
 import com.gerwinkuijntjes.hours.data.Client
+import com.gerwinkuijntjes.hours.data.Vacation
+import com.gerwinkuijntjes.hours.data.iso
+import com.gerwinkuijntjes.hours.data.toLocalDate
 import com.gerwinkuijntjes.hours.ui.components.ClientDot
 import com.gerwinkuijntjes.hours.ui.components.SectionHeader
+import com.gerwinkuijntjes.hours.ui.components.VacationDialog
 import com.gerwinkuijntjes.hours.ui.currentLocale
+import com.gerwinkuijntjes.hours.ui.dateRangeText
 import com.gerwinkuijntjes.hours.ui.formatMoney
 import com.gerwinkuijntjes.hours.ui.shortDate
 import java.time.LocalTime
@@ -85,6 +92,11 @@ fun SettingsScreen(
     val clients by viewModel.clients.collectAsState()
     val counts by viewModel.visitCounts.collectAsState()
     val lastBackup by viewModel.lastBackupMillis.collectAsState()
+
+    val today by viewModel.today.collectAsState()
+    val vacations by viewModel.vacations.collectAsState()
+    var vacationOpen by remember { mutableStateOf(false) }
+    var editedVacation by remember { mutableStateOf<Vacation?>(null) }
 
     var addingClient by remember { mutableStateOf(false) }
 
@@ -150,26 +162,8 @@ fun SettingsScreen(
         ) {
             item { SectionHeader(stringResource(R.string.settings_clients), Modifier.padding(horizontal = 18.dp)) }
 
-            items(clients, key = { it.id }) { client ->
-                ListItem(
-                    headlineContent = { Text(client.name, style = MaterialTheme.typography.titleMedium) },
-                    supportingContent = {
-                        Text(clientSummary(client, locale), style = MaterialTheme.typography.bodyMedium)
-                    },
-                    leadingContent = { ClientDot(client.color, size = 13) },
-                    trailingContent = {
-                        Text(
-                            text = pluralStringResource(R.plurals.visits_recorded, counts[client.id] ?: 0, counts[client.id] ?: 0),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    },
-                    colors = ListItemDefaults.colors(
-                        containerColor = MaterialTheme.colorScheme.background
-                    ),
-                    modifier = Modifier.clickable { onOpenClient(client.id) }
-                )
-                HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+            items(clients.filterNot { it.archived }, key = { it.id }) { client ->
+                ClientListItem(client, counts[client.id] ?: 0, locale) { onOpenClient(client.id) }
             }
 
             item {
@@ -182,6 +176,65 @@ fun SettingsScreen(
                         leadingIconColor = MaterialTheme.colorScheme.primary
                     ),
                     modifier = Modifier.clickable { addingClient = true }
+                )
+            }
+
+            val archived = clients.filter { it.archived }
+            if (archived.isNotEmpty()) {
+                item {
+                    SectionHeader(
+                        stringResource(R.string.archived_clients),
+                        Modifier.padding(horizontal = 18.dp)
+                    )
+                }
+                items(archived, key = { it.id }) { client ->
+                    ClientListItem(client, counts[client.id] ?: 0, locale) { onOpenClient(client.id) }
+                }
+            }
+
+            item { SectionHeader(stringResource(R.string.vacation_section), Modifier.padding(horizontal = 18.dp)) }
+
+            // Past ones stay on the days they cover, where they can still be changed.
+            items(vacations.filter { it.end >= today.iso() }, key = { it.id }) { vacation ->
+                ListItem(
+                    headlineContent = {
+                        Text(
+                            dateRangeText(
+                                vacation.start.toLocalDate(), vacation.end.toLocalDate(), locale
+                            )
+                        )
+                    },
+                    supportingContent = if (today in vacation) {
+                        { Text(stringResource(R.string.vacation_now)) }
+                    } else null,
+                    leadingContent = { Icon(Icons.Default.BeachAccess, contentDescription = null) },
+                    trailingContent = {
+                        Icon(Icons.Default.Edit, contentDescription = stringResource(R.string.edit))
+                    },
+                    colors = ListItemDefaults.colors(
+                        containerColor = MaterialTheme.colorScheme.background
+                    ),
+                    modifier = Modifier.clickable {
+                        editedVacation = vacation
+                        vacationOpen = true
+                    }
+                )
+            }
+
+            item {
+                ListItem(
+                    headlineContent = { Text(stringResource(R.string.vacation_add)) },
+                    supportingContent = { Text(stringResource(R.string.vacation_explanation)) },
+                    leadingContent = { Icon(Icons.Default.Add, contentDescription = null) },
+                    colors = ListItemDefaults.colors(
+                        containerColor = MaterialTheme.colorScheme.background,
+                        headlineColor = MaterialTheme.colorScheme.primary,
+                        leadingIconColor = MaterialTheme.colorScheme.primary
+                    ),
+                    modifier = Modifier.clickable {
+                        editedVacation = null
+                        vacationOpen = true
+                    }
                 )
             }
 
@@ -291,6 +344,22 @@ fun SettingsScreen(
         }
     }
 
+    if (vacationOpen) {
+        val edited = editedVacation
+        VacationDialog(
+            existing = edited,
+            onDismiss = { vacationOpen = false },
+            onSave = { start, end ->
+                viewModel.saveVacation(edited, start, end)
+                vacationOpen = false
+            },
+            onDelete = {
+                edited?.let(viewModel::deleteVacation)
+                vacationOpen = false
+            }
+        )
+    }
+
     if (addingClient) {
         var name by remember { mutableStateOf("") }
         AlertDialog(
@@ -374,6 +443,29 @@ fun SettingsScreen(
     }
 }
 
+@Composable
+private fun ClientListItem(client: Client, visitCount: Int, locale: Locale, onClick: () -> Unit) {
+    ListItem(
+        headlineContent = { Text(client.name, style = MaterialTheme.typography.titleMedium) },
+        supportingContent = {
+            Text(clientSummary(client, locale), style = MaterialTheme.typography.bodyMedium)
+        },
+        leadingContent = { ClientDot(client.color, size = 13) },
+        trailingContent = {
+            Text(
+                text = pluralStringResource(R.plurals.visit_count, visitCount, visitCount),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        },
+        colors = ListItemDefaults.colors(
+            containerColor = MaterialTheme.colorScheme.background
+        ),
+        modifier = Modifier.clickable(onClick = onClick)
+    )
+    HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+}
+
 private fun timeText(time: LocalTime, locale: Locale): String =
     time.format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(locale))
 
@@ -384,6 +476,8 @@ private fun clientSummary(client: Client, locale: Locale): String {
         .joinToString(", ") { it.getDisplayName(TextStyle.SHORT, locale) }
     return if (days.isEmpty()) {
         stringResource(R.string.client_summary_no_days, rate)
+    } else if (client.weekInterval > 1) {
+        stringResource(R.string.client_summary_interval, rate, days, client.weekInterval)
     } else {
         stringResource(R.string.client_summary_days, rate, days)
     }

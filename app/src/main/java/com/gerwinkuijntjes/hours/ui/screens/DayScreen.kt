@@ -23,6 +23,7 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.BeachAccess
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -30,6 +31,7 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.EventBusy
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DatePicker
@@ -65,13 +67,17 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.gerwinkuijntjes.hours.HoursViewModel
 import com.gerwinkuijntjes.hours.R
 import com.gerwinkuijntjes.hours.data.Client
+import com.gerwinkuijntjes.hours.data.Vacation
 import com.gerwinkuijntjes.hours.data.Visit
+import com.gerwinkuijntjes.hours.data.toLocalDate
 import com.gerwinkuijntjes.hours.ui.components.ClientDot
 import com.gerwinkuijntjes.hours.ui.components.DecimalField
 import com.gerwinkuijntjes.hours.ui.components.HoursStepper
 import com.gerwinkuijntjes.hours.ui.components.SectionHeader
 import com.gerwinkuijntjes.hours.ui.components.SurfaceCard
+import com.gerwinkuijntjes.hours.ui.components.VacationDialog
 import com.gerwinkuijntjes.hours.ui.currentLocale
+import com.gerwinkuijntjes.hours.ui.dateRangeText
 import com.gerwinkuijntjes.hours.ui.dayNameCapitalised
 import com.gerwinkuijntjes.hours.ui.formatHours
 import com.gerwinkuijntjes.hours.ui.formatMoney
@@ -96,19 +102,27 @@ fun DayScreen(
     val others by viewModel.otherClients.collectAsState()
     val daySummary by viewModel.daySummary.collectAsState()
     val visitDates by viewModel.datesWithVisits.collectAsState()
+    val skipDates by viewModel.datesWithSkips.collectAsState()
     val weekSummary by viewModel.weekSummary.collectAsState()
     val backupOverdue by viewModel.backupOverdue.collectAsState()
     val backupRunning by viewModel.backupInProgress.collectAsState()
 
+    val vacation by viewModel.vacationOnDay.collectAsState()
+    val vacations by viewModel.vacations.collectAsState()
+
     var showDatePicker by remember { mutableStateOf(false) }
-    val today = LocalDate.now()
+    var editingVacation by remember { mutableStateOf<Vacation?>(null) }
+    val today by viewModel.today.collectAsState()
 
     // Re-check when the screen comes back into view: that is when somebody is
     // there to read the warning and do something about it.
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_START) viewModel.refreshBackupState()
+            if (event == Lifecycle.Event.ON_START) {
+                viewModel.moveToTodayIfNewDay()
+                viewModel.refreshBackupState()
+            }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
@@ -151,6 +165,8 @@ fun DayScreen(
                 selected = date,
                 today = today,
                 visitDates = visitDates,
+                skipDates = skipDates,
+                vacations = vacations,
                 locale = locale,
                 onSelect = viewModel::selectDate
             )
@@ -221,7 +237,14 @@ fun DayScreen(
             }
         }
 
-        if (rows.isEmpty()) {
+        vacation?.let { current ->
+            item {
+                VacationCard(current, locale, onEdit = { editingVacation = current })
+                Spacer(Modifier.height(10.dp))
+            }
+        }
+
+        if (rows.isEmpty() && vacation == null) {
             item {
                 Text(
                     text = stringResource(
@@ -235,13 +258,20 @@ fun DayScreen(
             }
         }
 
-        items(rows, key = { it.client.id }) { row ->
+        items(rows, key = { it.visit?.id ?: it.client.id }) { row ->
             val visit = row.visit
-            if (visit == null) {
+            if (visit == null && row.skipped) {
+                SkippedVisitCard(
+                    client = row.client,
+                    onUndo = { viewModel.undoSkip(row.client) }
+                )
+            } else if (visit == null) {
                 UnrecordedVisitCard(
                     client = row.client,
+                    date = date,
                     locale = locale,
-                    onSave = { hours -> viewModel.recordVisit(row.client, hours) }
+                    onSave = { hours -> viewModel.recordVisit(row.client, hours) },
+                    onSkip = { viewModel.skipVisit(row.client) }
                 )
             } else {
                 RecordedVisitCard(
@@ -305,6 +335,21 @@ fun DayScreen(
             }
             Spacer(Modifier.height(24.dp))
         }
+    }
+
+    editingVacation?.let { current ->
+        VacationDialog(
+            existing = current,
+            onDismiss = { editingVacation = null },
+            onSave = { start, end ->
+                viewModel.saveVacation(current, start, end)
+                editingVacation = null
+            },
+            onDelete = {
+                viewModel.deleteVacation(current)
+                editingVacation = null
+            }
+        )
     }
 
     if (showDatePicker) {
@@ -378,6 +423,8 @@ private fun WeekPager(
     selected: LocalDate,
     today: LocalDate,
     visitDates: Set<String>,
+    skipDates: Set<String>,
+    vacations: List<Vacation>,
     locale: Locale,
     onSelect: (LocalDate) -> Unit
 ) {
@@ -415,6 +462,8 @@ private fun WeekPager(
                 val day = monday.plusDays(offset)
                 val isSelected = day == selected
                 val hasVisits = day.toString() in visitDates
+                val hasSkips = day.toString() in skipDates
+                val dayOff = vacations.any { day in it }
                 val shape = RoundedCornerShape(12.dp)
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -422,8 +471,11 @@ private fun WeekPager(
                     modifier = Modifier
                         .weight(1f)
                         .background(
-                            if (isSelected) MaterialTheme.colorScheme.onSurface
-                            else MaterialTheme.colorScheme.surface,
+                            when {
+                                isSelected -> MaterialTheme.colorScheme.onSurface
+                                dayOff -> MaterialTheme.colorScheme.background
+                                else -> MaterialTheme.colorScheme.surface
+                            },
                             shape
                         )
                         .border(1.dp, MaterialTheme.colorScheme.outline, shape)
@@ -440,16 +492,20 @@ private fun WeekPager(
                         text = day.dayOfMonth.toString(),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = if (day == today) FontWeight.Bold else FontWeight.SemiBold,
-                        color = if (isSelected) MaterialTheme.colorScheme.surface
-                        else MaterialTheme.colorScheme.onSurface
+                        color = when {
+                            isSelected -> MaterialTheme.colorScheme.surface
+                            dayOff -> MaterialTheme.colorScheme.onSurfaceVariant
+                            else -> MaterialTheme.colorScheme.onSurface
+                        }
                     )
                     Box(
                         Modifier
                             .size(5.dp)
                             .background(
                                 when {
-                                    !hasVisits -> Color.Transparent
+                                    !hasVisits && !hasSkips -> Color.Transparent
                                     isSelected -> MaterialTheme.colorScheme.surface
+                                    !hasVisits -> MaterialTheme.colorScheme.onSurfaceVariant
                                     else -> MaterialTheme.colorScheme.primary
                                 },
                                 CircleShape
@@ -504,10 +560,14 @@ private fun OtherClientChips(clients: List<Client>, onPick: (Client) -> Unit) {
 @Composable
 private fun UnrecordedVisitCard(
     client: Client,
+    date: LocalDate,
     locale: Locale,
-    onSave: (Double) -> Unit
+    onSave: (Double) -> Unit,
+    onSkip: () -> Unit
 ) {
-    var hoursText by remember(client.id) {
+    // Keyed on the date as well: the same client is on screen for several days, and
+    // hours typed for one of them say nothing about the next.
+    var hoursText by remember(client.id, date) {
         mutableStateOf(formatHours(client.defaultHours, locale, maxDecimals = 2, minDecimals = 2))
     }
     val hours = parseNumber(hoursText) ?: 0.0
@@ -532,12 +592,89 @@ private fun UnrecordedVisitCard(
             modifier = Modifier.padding(top = 8.dp)
         )
         Spacer(Modifier.height(12.dp))
-        Button(
-            onClick = { onSave(hours) },
-            shape = RoundedCornerShape(14.dp),
-            modifier = Modifier.fillMaxWidth().height(56.dp)
-        ) {
-            Text(stringResource(R.string.save), style = MaterialTheme.typography.labelLarge)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(
+                onClick = onSkip,
+                shape = RoundedCornerShape(14.dp),
+                contentPadding = PaddingValues(horizontal = 14.dp),
+                modifier = Modifier.height(56.dp)
+            ) {
+                Text(
+                    stringResource(R.string.did_not_work),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Button(
+                onClick = { onSave(hours) },
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.weight(1f).height(56.dp)
+            ) {
+                Text(stringResource(R.string.save), style = MaterialTheme.typography.labelLarge)
+            }
+        }
+    }
+}
+
+@Composable
+private fun VacationCard(vacation: Vacation, locale: Locale, onEdit: () -> Unit) {
+    SurfaceCard(modifier = Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                Icons.Default.BeachAccess,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary
+            )
+            Spacer(Modifier.width(13.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    stringResource(R.string.vacation_section),
+                    style = MaterialTheme.typography.titleLarge
+                )
+                Text(
+                    dateRangeText(vacation.start.toLocalDate(), vacation.end.toLocalDate(), locale),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            IconButton(onClick = onEdit) {
+                Icon(Icons.Default.Edit, contentDescription = stringResource(R.string.edit))
+            }
+        }
+        Text(
+            stringResource(R.string.vacation_day_note),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 8.dp)
+        )
+    }
+}
+
+@Composable
+private fun SkippedVisitCard(client: Client, onUndo: () -> Unit) {
+    SurfaceCard(
+        background = MaterialTheme.colorScheme.background,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                Icons.Default.EventBusy,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.width(13.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    client.name,
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    stringResource(R.string.did_not_work),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            TextButton(onClick = onUndo) { Text(stringResource(R.string.undo)) }
         }
     }
 }

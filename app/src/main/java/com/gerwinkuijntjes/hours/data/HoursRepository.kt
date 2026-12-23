@@ -1,6 +1,7 @@
 package com.gerwinkuijntjes.hours.data
 
 import android.content.Context
+import com.gerwinkuijntjes.hours.R
 import com.google.gson.Gson
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -9,13 +10,17 @@ import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.UUID
 
-class HoursRepository(private val context: Context) {
+class HoursRepository(
+    private val context: Context,
+    private val dao: HoursDao = HoursDatabase.getDatabase(context).hoursDao()
+) {
 
-    private val dao = HoursDatabase.getDatabase(context).hoursDao()
     private val gson = Gson()
 
     val clients: Flow<List<Client>> = dao.clients()
     val allVisits: Flow<List<Visit>> = dao.allVisits()
+    val allSkips: Flow<List<Skip>> = dao.allSkips()
+    val vacations: Flow<List<Vacation>> = dao.vacations()
 
     fun visitsOn(date: LocalDate): Flow<List<Visit>> = dao.visitsOn(date.iso())
 
@@ -32,7 +37,8 @@ class HoursRepository(private val context: Context) {
 
     suspend fun updateClient(client: Client) = dao.updateClient(client)
 
-    suspend fun deleteClient(client: Client) = dao.deleteClient(client)
+    /** Archives instead of deleting once something has been recorded for the client. */
+    suspend fun removeClient(client: Client) = dao.removeClient(client)
 
     suspend fun addClient(name: String): Client {
         val existing = dao.clientsNow()
@@ -52,9 +58,12 @@ class HoursRepository(private val context: Context) {
 
     // ---- visits ----
 
-    /** Record a visit, freezing the client's current rate and extra onto it. */
-    suspend fun addVisit(client: Client, date: LocalDate, hours: Double) {
-        dao.saveVisit(
+    /**
+     * Record a visit, freezing the client's current rate and extra onto it.
+     * Returns false, changing nothing, if the client already has one that day.
+     */
+    suspend fun addVisit(client: Client, date: LocalDate, hours: Double): Boolean =
+        dao.recordVisit(
             Visit(
                 id = UUID.randomUUID().toString(),
                 date = date.iso(),
@@ -65,11 +74,32 @@ class HoursRepository(private val context: Context) {
                 rate = client.rate
             )
         )
-    }
 
     suspend fun updateVisit(visit: Visit) = dao.updateVisit(visit)
 
     suspend fun deleteVisit(visit: Visit) = dao.deleteVisit(visit)
+
+    // ---- skips ----
+
+    suspend fun skipsOnNow(date: LocalDate): List<Skip> = dao.skipsOnNow(date.iso())
+
+    suspend fun addSkip(client: Client, date: LocalDate): Boolean =
+        dao.recordSkip(Skip(date.iso(), client.id))
+
+    suspend fun removeSkip(client: Client, date: LocalDate) =
+        dao.deleteSkip(Skip(date.iso(), client.id))
+
+    // ---- vacations ----
+
+    suspend fun vacationsNow(): List<Vacation> = dao.vacationsNow()
+
+    /** Changes [existing] if given, otherwise adds a new period. */
+    suspend fun saveVacation(existing: Vacation?, start: LocalDate, end: LocalDate) =
+        dao.saveVacations(
+            listOf(Vacation(existing?.id ?: UUID.randomUUID().toString(), start.iso(), end.iso()))
+        )
+
+    suspend fun deleteVacation(vacation: Vacation) = dao.deleteVacation(vacation)
 
     // ---- backup ----
 
@@ -77,6 +107,8 @@ class HoursRepository(private val context: Context) {
         val payload = BackupPayload(
             clients = dao.clientsNow().map { it.toBackup() },
             visits = dao.allVisitsNow().map { it.toBackup() },
+            skips = dao.allSkipsNow().map { it.toBackup() },
+            vacations = dao.vacationsNow().map { it.toBackup() },
             savedAt = LocalDate.now().iso(),
             appVersion = appVersion
         )
@@ -89,21 +121,19 @@ class HoursRepository(private val context: Context) {
             ?: throw IllegalArgumentException("empty backup")
         val clients = payload.clients.mapIndexed { index, it -> it.toEntity(index) }
         val visits = payload.visits.map { it.toEntity() }
+        val skips = payload.skips.orEmpty().map { it.toEntity() }
+        val vacations = payload.vacations.orEmpty().map { it.toEntity() }
         require(clients.isNotEmpty()) { "backup without clients" }
 
-        dao.clearVisits()
-        dao.clearClients()
-        dao.saveClients(clients)
-        dao.saveVisits(visits)
+        dao.replaceAll(
+            clients, visits, skips, vacations, context.getString(R.string.deleted_client)
+        )
         clients.size to visits.size
     }
 
     suspend fun clientCount(): Int = dao.clientCount()
 
-    suspend fun eraseAll() {
-        dao.clearVisits()
-        dao.clearClients()
-    }
+    suspend fun eraseAll() = dao.eraseAll()
 
     companion object {
         val PALETTE = listOf(
